@@ -30,11 +30,10 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: python fiyat_botu.py
 
-      - name: Gecmisi Kaydet
+      - name: Gecmisi ve Siteyi Kaydet
         run: |
-          if [ -f sent_games.json ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-            git add sent_games.json
-            git diff --quiet && git diff --staged --quiet || (git commit -m "sent_games.json guncellendi" && git push)
-          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          [ -f sent_games.json ] && git add sent_games.json
+          [ -f oyunlar.json ] && git add oyunlar.json
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Oyunlar ve gecmis guncellendi" && git push)
