@@ -1,6 +1,7 @@
 import json
 import os
 import re
+from datetime import datetime
 import xml.etree.ElementTree as ET
 import requests
 
@@ -8,6 +9,7 @@ BOT_TOKEN = os.environ.get("BOT_TOKEN")
 CHAT_ID = os.environ.get("CHAT_ID")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
 SENT_FILE = "sent_games.json"
+WEB_DATA_FILE = "oyunlar.json"
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (compatible; DealFinderBot/1.0)"
@@ -42,6 +44,27 @@ def save_sent(sent_ids):
         json.dump(list(sent_ids)[-400:], f)
 
 
+def load_web_games():
+    if os.path.exists(WEB_DATA_FILE):
+        try:
+            with open(WEB_DATA_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return data if isinstance(data, list) else []
+        except Exception:
+            return []
+    return []
+
+
+def save_web_games(games):
+    # En son eklenen 60 oyunu tutar (site hızlı açılsın diye)
+    with open(WEB_DATA_FILE, "w", encoding="utf-8") as f:
+        json.dump(games[:60], f, ensure_ascii=False, indent=2)
+
+
+def add_to_web(games, item_dict):
+    games.insert(0, item_dict)
+
+
 def send_photo_caption(image_url, caption):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
     payload = {
@@ -63,7 +86,6 @@ def send_photo_caption(image_url, caption):
 
 
 def extract_coupon_with_ai(text):
-    """Groq API varsa metinden kupon kodunu ve indirimi yapay zeka ile ayıklar."""
     if not GROQ_API_KEY:
         return None
     try:
@@ -98,7 +120,6 @@ def extract_coupon_with_ai(text):
 
 
 def extract_coupon_regex(text):
-    """Groq API yoksa klasik Regex ile kupon kodu yakalar."""
     code_match = re.search(r"(?:code|coupon|promo)[:\s]+([A-Z0-9]{4,14})\b", text, re.IGNORECASE)
     disc_match = re.search(r"(\d{1,3}%\s*(?:off)?|free|100%)", text, re.IGNORECASE)
     if code_match or (disc_match and "free" in disc_match.group(0).lower()):
@@ -110,7 +131,7 @@ def extract_coupon_regex(text):
     return None
 
 
-def check_giveaways(sent_ids):
+def check_giveaways(sent_ids, web_games):
     count = 0
     try:
         res = requests.get(GIVEAWAY_API, headers=HEADERS, timeout=15)
@@ -136,13 +157,27 @@ def check_giveaways(sent_ids):
             )
             if send_photo_caption(image, caption):
                 sent_ids.add(item_id)
+                add_to_web(web_games, {
+                    "id": item_id,
+                    "title": title,
+                    "type": "free",
+                    "platform": platforms,
+                    "normal_price": worth,
+                    "sale_price": "ÜCRETSİZ",
+                    "discount": "%100",
+                    "coupon": "",
+                    "end_date": end_date,
+                    "image": image,
+                    "note": "Kupon gerekmez, mağazadan doğrudan kütüphanene ekleyebilirsin.",
+                    "added_at": datetime.now().strftime("%Y-%m-%d %H:%M")
+                })
                 count += 1
     except Exception as e:
         print("GamerPower hatası:", e)
     return count
 
 
-def check_big_discounts(sent_ids):
+def check_big_discounts(sent_ids, web_games):
     count = 0
     store_names = {"1": "Steam", "25": "Epic Games Store"}
     try:
@@ -171,6 +206,20 @@ def check_big_discounts(sent_ids):
             )
             if send_photo_caption(image, caption):
                 sent_ids.add(deal_id)
+                add_to_web(web_games, {
+                    "id": deal_id,
+                    "title": title,
+                    "type": "discount",
+                    "platform": store,
+                    "normal_price": f"${normal_price}",
+                    "sale_price": f"${sale_price}",
+                    "discount": f"-%{int(savings)}",
+                    "coupon": "",
+                    "end_date": "Sınırlı Süre",
+                    "image": image,
+                    "note": "Kupon kodu gerekmeden doğrudan mağazada geçerlidir.",
+                    "added_at": datetime.now().strftime("%Y-%m-%d %H:%M")
+                })
                 count += 1
                 if count >= 4:
                     break
@@ -179,7 +228,7 @@ def check_big_discounts(sent_ids):
     return count
 
 
-def check_rss_coupons(sent_ids):
+def check_rss_coupons(sent_ids, web_games):
     count = 0
     ns = {"atom": "http://www.w3.org/2005/Atom"}
     for source_name, feed_url in RSS_FEEDS:
@@ -230,6 +279,20 @@ def check_rss_coupons(sent_ids):
 
                 if send_photo_caption(image, caption):
                     sent_ids.add(item_id)
+                    add_to_web(web_games, {
+                        "id": item_id,
+                        "title": title[:120],
+                        "type": "coupon",
+                        "platform": platform_text,
+                        "normal_price": "",
+                        "sale_price": discount_text,
+                        "discount": discount_text,
+                        "coupon": "" if code_text.upper() == "YOK" else code_text,
+                        "end_date": "Sınırlı Süre",
+                        "image": image,
+                        "note": "İlgili platformdan kodu veya kampanyayı kontrol edebilirsiniz.",
+                        "added_at": datetime.now().strftime("%Y-%m-%d %H:%M")
+                    })
                     count += 1
                     if count >= 4:
                         break
@@ -240,14 +303,16 @@ def check_rss_coupons(sent_ids):
 
 def main():
     sent_ids = load_sent()
+    web_games = load_web_games()
     total = (
-        check_giveaways(sent_ids)
-        + check_big_discounts(sent_ids)
-        + check_rss_coupons(sent_ids)
+        check_giveaways(sent_ids, web_games)
+        + check_big_discounts(sent_ids, web_games)
+        + check_rss_coupons(sent_ids, web_games)
     )
     if total > 0:
         save_sent(sent_ids)
-    print(f"Tamamlandı! Toplam {total} yeni görselli fırsat paylaşıldı.")
+        save_web_games(web_games)
+    print(f"Tamamlandı! Toplam {total} yeni görselli fırsat paylaşıldı ve oyunlar.json güncellendi.")
 
 
 if __name__ == "__main__":
