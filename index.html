@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>İndirim Avcısı | Oyun Fırsatları & Ücretsiz Oyunlar</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background-color: #0b0f19; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; }
+    .card:hover { transform: translateY(-4px); transition: all 0.2s ease; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Üst Menü -->
+  <header class="bg-slate-900/90 border-b border-slate-800 sticky top-0 z-20 backdrop-blur">
+    <div class="max-w-6xl mx-auto px-4 py-4 flex flex-col sm:flex-row items-center justify-between gap-3">
+      <div class="flex items-center gap-2">
+        <span class="text-2xl">🎮</span>
+        <h1 class="text-xl font-bold text-white tracking-tight">İndirim Avcısı <span class="text-emerald-400">Oyun</span></h1>
+      </div>
+      <div class="flex items-center gap-2 w-full sm:w-auto">
+        <input id="searchInput" type="text" placeholder="Oyun veya platform ara..."
+          class="w-full sm:w-64 px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-400" />
+      </div>
+    </div>
+  </header>
+
+  <!-- Filtre Butonları -->
+  <section class="max-w-6xl mx-auto px-4 pt-6 w-full">
+    <div class="flex flex-wrap gap-2" id="filters">
+      <button data-filter="all" class="filter-btn bg-emerald-500 text-slate-950 px-4 py-1.5 rounded-full text-sm font-semibold">Tümü</button>
+      <button data-filter="free" class="filter-btn bg-slate-800 text-slate-200 px-4 py-1.5 rounded-full text-sm font-medium hover:bg-slate-700">🎁 Ücretsizler</button>
+      <button data-filter="discount" class="filter-btn bg-slate-800 text-slate-200 px-4 py-1.5 rounded-full text-sm font-medium hover:bg-slate-700">⚡ İndirimler</button>
+      <button data-filter="coupon" class="filter-btn bg-slate-800 text-slate-200 px-4 py-1.5 rounded-full text-sm font-medium hover:bg-slate-700">🎟️ Kuponlar</button>
+    </div>
+  </section>
+
+  <!-- Oyun Kartları Alanı -->
+  <main class="max-w-6xl mx-auto px-4 py-6 w-full flex-1">
+    <div id="statusMsg" class="text-center text-slate-400 py-12">Fırsatlar yükleniyor...</div>
+    <div id="gamesGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5"></div>
+  </main>
+
+  <footer class="border-t border-slate-800 py-5 text-center text-slate-500 text-xs">
+    Bu sayfa Telegram oyun botu ile otomatik güncellenir.
+  </footer>
+
+  <script>
+    let allGames = [];
+    let currentFilter = 'all';
+
+    async function loadGames() {
+      const statusMsg = document.getElementById('statusMsg');
+      try {
+        const res = await fetch('oyunlar.json?t=' + Date.now());
+        if (!res.ok) throw new Error('Dosya bulunamadı');
+        allGames = await res.json();
+        if (!allGames.length) {
+          statusMsg.textContent = 'Henüz oyun eklenmedi. Bot çalıştığında otomatik burada görünecek.';
+          return;
+        }
+        statusMsg.style.display = 'none';
+        renderGames();
+      } catch (e) {
+        statusMsg.textContent = 'oyunlar.json dosyası henüz oluşturulmamış veya okunamadı.';
+      }
+    }
+
+    function copyCoupon(code, btn) {
+      navigator.clipboard.writeText(code);
+      const old = btn.textContent;
+      btn.textContent = 'Kopyalandı!';
+      setTimeout(() => btn.textContent = old, 1500);
+    }
+
+    function renderGames() {
+      const grid = document.getElementById('gamesGrid');
+      const q = document.getElementById('searchInput').value.toLowerCase();
+
+      const filtered = allGames.filter(g => {
+        const matchType = currentFilter === 'all' || g.type === currentFilter;
+        const matchText = (g.title || '').toLowerCase().includes(q) || (g.platform || '').toLowerCase().includes(q);
+        return matchType && matchText;
+      });
+
+      grid.innerHTML = filtered.map(g => `
+        <article class="card bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden flex flex-col">
+          <div class="relative h-44 bg-slate-800">
+            <img src="${g.image}" alt="${g.title}" class="w-full h-full object-cover" onerror="this.src='https://images.unsplash.com/photo-1542751371-adc38448a05e?w=800&q=80'"/>
+            <span class="absolute top-3 right-3 px-2.5 py-1 rounded-full text-xs font-bold ${g.type === 'free' ? 'bg-emerald-500 text-slate-950' : 'bg-amber-400 text-slate-950'}">
+              ${g.discount || 'FIRSAT'}
+            </span>
+          </div>
+          <div class="p-4 flex flex-col flex-1 gap-2">
+            <div class="text-xs text-emerald-400 font-semibold">${g.platform || 'PC'}</div>
+            <h2 class="font-bold text-white text-base leading-snug line-clamp-2">${g.title}</h2>
+            <div class="flex items-baseline gap-2 mt-1">
+              ${g.normal_price ? `<span class="text-xs text-slate-500 line-through">${g.normal_price}</span>` : ''}
+              <span class="text-lg font-extrabold text-emerald-400">${g.sale_price || ''}</span>
+            </div>
+            ${g.coupon ? `
+              <div class="mt-2 flex items-center justify-between bg-slate-800 border border-dashed border-slate-600 rounded-lg px-3 py-1.5">
+                <span class="text-xs font-mono text-amber-300 font-bold">${g.coupon}</span>
+                <button onclick="copyCoupon('${g.coupon}', this)" class="text-xs text-emerald-400 hover:underline font-semibold">Kopyala</button>
+              </div>
+            ` : ''}
+            <p class="text-xs text-slate-400 mt-auto pt-2">${g.note || ''}</p>
+            <div class="flex justify-between text-[11px] text-slate-500 pt-2 border-t border-slate-800">
+              <span>Son: ${g.end_date || 'Sınırlı'}</span>
+              <span>${g.added_at || ''}</span>
+            </div>
+          </div>
+        </article>
+      `).join('');
+    }
+
+    document.getElementById('searchInput').addEventListener('input', renderGames);
+    document.querySelectorAll('.filter-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.filter-btn').forEach(b => {
+          b.className = 'filter-btn bg-slate-800 text-slate-200 px-4 py-1.5 rounded-full text-sm font-medium hover:bg-slate-700';
+        });
+        btn.className = 'filter-btn bg-emerald-500 text-slate-950 px-4 py-1.5 rounded-full text-sm font-semibold';
+        currentFilter = btn.dataset.filter;
+        renderGames();
+      });
+    });
+
+    loadGames();
+  </script>
+</body>
+</html>
