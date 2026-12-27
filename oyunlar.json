@@ -1,5 +1,47 @@
 [
   {
+    "id": "gp_3915",
+    "title": "The Seven Enchantments (Epic Games) Giveaway",
+    "type": "free",
+    "platform": "PC, Epic Games Store",
+    "normal_price": "$9.99",
+    "sale_price": "ÜCRETSİZ",
+    "discount": "%100",
+    "coupon": "",
+    "end_date": "2026-12-29 23:59:00",
+    "image": "https://www.gamerpower.com/offers/1b/6b2ee6f83ade8.jpg",
+    "note": "Kupon gerekmez, mağazadan doğrudan kütüphanene ekleyebilirsin.",
+    "added_at": "2026-12-27 05:05"
+  },
+  {
+    "id": "gp_3555",
+    "title": "Together After Dark (Epic Games) Giveaway",
+    "type": "free",
+    "platform": "PC, Epic Games Store",
+    "normal_price": "$2.99",
+    "sale_price": "ÜCRETSİZ",
+    "discount": "%100",
+    "coupon": "",
+    "end_date": "2027-01-02 23:59:00",
+    "image": "https://www.gamerpower.com/offers/1b/69cafab460c8e.jpg",
+    "note": "Kupon gerekmez, mağazadan doğrudan kütüphanene ekleyebilirsin.",
+    "added_at": "2026-12-27 05:05"
+  },
+  {
+    "id": "gp_3917",
+    "title": "UNBEATABLE (Epic Games) Giveaway",
+    "type": "free",
+    "platform": "PC, Epic Games Store",
+    "normal_price": "$27.99",
+    "sale_price": "ÜCRETSİZ",
+    "discount": "%100",
+    "coupon": "",
+    "end_date": "2026-12-27 23:59:00",
+    "image": "https://www.gamerpower.com/offers/1b/6b2fe5aef27a2.jpg",
+    "note": "Kupon gerekmez, mağazadan doğrudan kütüphanene ekleyebilirsin.",
+    "added_at": "2026-12-27 05:05"
+  },
+  {
     "id": "gp_3916",
     "title": "Path of Exile 2: Conquerors of Wraeclast Mystery Box Giveaway",
     "type": "free",
