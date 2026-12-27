@@ -82,6 +82,46 @@ def clean_html(text):
     return clean.strip()
 
 
+def linkleri_temizle(metin):
+    """Metin içindeki olası tüm URL ve web sitesi uzantılarını siler."""
+    metin = re.sub(r"https?://\S+|www\.\S+", "", metin)
+    metin = re.sub(r"\b[\w-]+\.(com|net|org|io|tr|gg|co|me|store|app)\S*", "", metin, flags=re.IGNORECASE)
+    return re.sub(r"[ \t]+", " ", metin).strip()
+
+
+def get_5_hashtags(caption_text):
+    """Groq API ile içeriğe en alakalı tam 5 hashtag üretir."""
+    fallback = "#oyunindirimi #ucretsizoyun #steam #epicgames #oyunhaberleri"
+    if not GROQ_API_KEY:
+        return fallback
+    try:
+        url = "https://api.groq.com/openai/v1/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {GROQ_API_KEY}",
+            "Content-Type": "application/json"
+        }
+        prompt = (
+            "Aşağıdaki oyun/yazılım fırsatı için Instagram'da keşfete düşürecek "
+            "EN ALAKALI TAM OLARAK 5 tane Türkçe veya İngilizce hashtag yaz. "
+            "Sadece 5 hashtag'i aralarında tek boşluk bırakarak yaz, başka hiçbir kelime, açıklama veya link ekleme.\n\n"
+            f"İçerik:\n{caption_text}"
+        )
+        data = {
+            "model": "llama-3.1-8b-instant",
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.3
+        }
+        res = requests.post(url, headers=headers, json=data, timeout=15)
+        if res.status_code == 200:
+            reply = res.json()["choices"][0]["message"]["content"].strip()
+            tags = re.findall(r"#\w+", reply)
+            if len(tags) >= 5:
+                return " ".join(tags[:5])
+    except Exception as e:
+        print("Hashtag üretim hatası:", e)
+    return fallback
+
+
 def send_photo_caption(image_url, caption):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
     payload = {
@@ -107,9 +147,16 @@ def post_to_instagram(image_url, caption_html, is_story=False):
         print("Instagram bilgileri (IG_USER_ID / IG_ACCESS_TOKEN) eksik, atlandı.")
         return False
 
-    clean_caption = clean_html(caption_html)
+    # HTML etiketlerini ve olası tüm linkleri temizle
+    clean_caption = linkleri_temizle(clean_html(caption_html))
+
     if not is_story:
-        clean_caption += "\n\n#oyun #indirim #ücretsizoyun #steam #epicgames"
+        hashtags = get_5_hashtags(clean_caption)
+        clean_caption += (
+            "\n\n📲 Tüm fırsatlar ve linkler profildeki bağlantılarda! "
+            "(Web sitemiz ve Telegram kanalımız)"
+            f"\n\n{hashtags}"
+        )
 
     container_url = f"https://graph.facebook.com/v27.0/{IG_USER_ID}/media"
     payload = {
