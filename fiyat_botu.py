@@ -19,17 +19,19 @@ HEADERS = {
     "User-Agent": "Mozilla/5.0 (compatible; DealFinderBot/1.0)"
 }
 
-# 1. Ücretsiz Oyun ve Yazılım API
+# 1. Ücretsiz Oyun ve Yazılım API (Genel + Android/iOS Mobil)
 GIVEAWAY_API = "https://www.gamerpower.com/api/giveaways?sort-by=date"
+MOBILE_GIVEAWAY_API = "https://www.gamerpower.com/api/giveaways?platform=android.ios&sort-by=date"
 
 # 2. Büyük İndirimli Oyunlar API (%75+ indirim)
 DEALS_API = "https://www.cheapshark.com/api/1.0/deals?storeID=1,25&lowerPrice=0&pageSize=10&sortBy=Savings"
 
-# 3. Kupon ve Fırsat Toplayıcı RSS Kaynakları
+# 3. Kupon ve Fırsat Toplayıcı RSS Kaynakları (PC + Android + iOS)
 RSS_FEEDS = [
     ("GameDeals", "https://www.reddit.com/r/GameDeals/new/.rss"),
     ("FreeGameFindings", "https://www.reddit.com/r/FreeGameFindings/new/.rss"),
     ("AppHookup", "https://www.reddit.com/r/AppHookup/new/.rss"),
+    ("GooglePlayDeals", "https://www.reddit.com/r/googleplaydeals/new/.rss"),
 ]
 
 # Varsayılan görsel (RSS gönderisinde resim yoksa kullanılır)
@@ -90,8 +92,8 @@ def linkleri_temizle(metin):
 
 
 def get_5_hashtags(caption_text):
-    """Groq API ile içeriğe en alakalı tam 5 hashtag üretir."""
-    fallback = "#oyunindirimi #ucretsizoyun #steam #epicgames #oyunhaberleri"
+    """Groq API ile içeriğe (PC/Android/iOS) en alakalı tam 5 hashtag üretir."""
+    fallback = "#oyunindirimi #ucretsizoyun #mobiloyun #steam #indirim"
     if not GROQ_API_KEY:
         return fallback
     try:
@@ -101,8 +103,10 @@ def get_5_hashtags(caption_text):
             "Content-Type": "application/json"
         }
         prompt = (
-            "Aşağıdaki oyun/yazılım fırsatı için Instagram'da keşfete düşürecek "
+            "Aşağıdaki oyun/uygulama/yazılım fırsatı için Instagram'da keşfete düşürecek "
             "EN ALAKALI TAM OLARAK 5 tane Türkçe veya İngilizce hashtag yaz. "
+            "Eğer Android/Google Play veya iOS/App Store fırsatıysa mutlaka mobil oyun etiketleri de kullan "
+            "(örn: #mobiloyun #androidoyun #iosoyun #googleplay #appstore). "
             "Sadece 5 hashtag'i aralarında tek boşluk bırakarak yaz, başka hiçbir kelime, açıklama veya link ekleme.\n\n"
             f"İçerik:\n{caption_text}"
         )
@@ -228,8 +232,8 @@ def extract_coupon_with_ai(text):
             "Content-Type": "application/json"
         }
         prompt = (
-            "Aşağıdaki oyun/yazılım fırsat başlığını analiz et. "
-            "Sadece geçerli bir KUPON KODU (promo/coupon code) veya belirgin bir indirim varsa "
+            "Aşağıdaki oyun/yazılım/mobil uygulama fırsat başlığını analiz et. "
+            "Sadece geçerli bir KUPON KODU (promo/coupon code) veya belirgin bir indirim/ücretsiz olma durumu varsa "
             "kısa JSON dön: {\"platform\": \"...\", \"code\": \"KOD veya YOK\", \"discount\": \"...\"}. "
             "Eğer indirim/fırsat değilse sadece YOK yaz.\n\n"
             f"Başlık: {text}"
@@ -257,17 +261,17 @@ def extract_coupon_regex(text):
     disc_match = re.search(r"(\d{1,3}%\s*(?:off)?|free|100%)", text, re.IGNORECASE)
     if code_match or (disc_match and "free" in disc_match.group(0).lower()):
         return {
-            "platform": "Oyun / Yazılım Mağazası",
+            "platform": "Oyun / Mobil Mağaza",
             "code": code_match.group(1).upper() if code_match else "YOK",
             "discount": disc_match.group(1).upper() if disc_match else "Özel İndirim"
         }
     return None
 
 
-def check_giveaways(sent_ids, web_games, ig_candidates):
+def check_giveaways(sent_ids, web_games, ig_candidates, api_url=GIVEAWAY_API, label="PC/Genel"):
     count = 0
     try:
-        res = requests.get(GIVEAWAY_API, headers=HEADERS, timeout=15)
+        res = requests.get(api_url, headers=HEADERS, timeout=15)
         if res.status_code != 200:
             return 0
         for item in res.json()[:5]:
@@ -276,13 +280,13 @@ def check_giveaways(sent_ids, web_games, ig_candidates):
                 continue
             title = item.get("title", "Ücretsiz Fırsat")
             worth = item.get("worth", "Ücretli")
-            platforms = item.get("platforms", "PC")
+            platforms = item.get("platforms", label)
             end_date = item.get("end_date", "Sınırlı Süre")
             image = item.get("image", DEFAULT_IMAGE)
 
             caption = (
                 f"🎁 <b>{title}</b>\n\n"
-                f"🎮 <b>Platform:</b> {platforms}\n"
+                f"📱 <b>Platform:</b> {platforms}\n"
                 f"💰 <b>Normal Fiyat:</b> {worth}\n"
                 f"🔥 <b>İndirim:</b> %100 ÜCRETSİZ\n"
                 f"⏳ <b>Son Tarih:</b> {end_date}\n\n"
@@ -307,7 +311,7 @@ def check_giveaways(sent_ids, web_games, ig_candidates):
                 })
                 count += 1
     except Exception as e:
-        print("GamerPower hatası:", e)
+        print(f"GamerPower ({label}) hatası:", e)
     return count
 
 
@@ -443,7 +447,8 @@ def main():
     ig_candidates = []
 
     total = (
-        check_giveaways(sent_ids, web_games, ig_candidates)
+        check_giveaways(sent_ids, web_games, ig_candidates, GIVEAWAY_API, "PC/Genel")
+        + check_giveaways(sent_ids, web_games, ig_candidates, MOBILE_GIVEAWAY_API, "Android / iOS")
         + check_big_discounts(sent_ids, web_games, ig_candidates)
         + check_rss_coupons(sent_ids, web_games, ig_candidates)
     )
