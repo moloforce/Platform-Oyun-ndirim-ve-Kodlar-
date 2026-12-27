@@ -1,13 +1,17 @@
 import json
 import os
 import re
-from datetime import datetime
+import time
+from datetime import datetime, timedelta, timezone
 import xml.etree.ElementTree as ET
 import requests
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
 CHAT_ID = os.environ.get("CHAT_ID")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
+IG_USER_ID = os.environ.get("IG_USER_ID", "")
+IG_ACCESS_TOKEN = os.environ.get("IG_ACCESS_TOKEN", "")
+
 SENT_FILE = "sent_games.json"
 WEB_DATA_FILE = "oyunlar.json"
 
@@ -31,6 +35,14 @@ RSS_FEEDS = [
 # Varsayılan görsel (RSS gönderisinde resim yoksa kullanılır)
 DEFAULT_IMAGE = "https://images.unsplash.com/photo-1542751371-adc38448a05e?w=800&q=80"
 
+# Instagram Paylaşım Saatleri (Türkiye Saati - UTC+3)
+IG_POST_TIMES = ["06:00", "10:00", "13:00", "16:00", "20:00"]
+IG_STORY_TIMES = ["08:00", "11:30", "14:30", "17:30", "22:00"]
+
+
+def get_tr_now():
+    return datetime.now(timezone.utc) + timedelta(hours=3)
+
 
 def load_sent():
     if os.path.exists(SENT_FILE):
@@ -41,7 +53,7 @@ def load_sent():
 
 def save_sent(sent_ids):
     with open(SENT_FILE, "w", encoding="utf-8") as f:
-        json.dump(list(sent_ids)[-400:], f)
+        json.dump(list(sent_ids)[-500:], f)
 
 
 def load_web_games():
@@ -65,6 +77,11 @@ def add_to_web(games, item_dict):
     games.insert(0, item_dict)
 
 
+def clean_html(text):
+    clean = re.sub(r"<[^>]+>", "", text)
+    return clean.strip()
+
+
 def send_photo_caption(image_url, caption):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
     payload = {
@@ -83,6 +100,75 @@ def send_photo_caption(image_url, caption):
     except Exception as e:
         print("Telegram gönderim hatası:", e)
         return False
+
+
+def post_to_instagram(image_url, caption_html, is_story=False):
+    if not IG_USER_ID or not IG_ACCESS_TOKEN:
+        print("Instagram bilgileri (IG_USER_ID / IG_ACCESS_TOKEN) eksik, atlandı.")
+        return False
+
+    clean_caption = clean_html(caption_html)
+    if not is_story:
+        clean_caption += "\n\n#oyun #indirim #ücretsizoyun #steam #epicgames"
+
+    container_url = f"https://graph.facebook.com/v27.0/{IG_USER_ID}/media"
+    payload = {
+        "image_url": image_url or DEFAULT_IMAGE,
+        "access_token": IG_ACCESS_TOKEN
+    }
+    if is_story:
+        payload["media_type"] = "STORIES"
+    else:
+        payload["caption"] = clean_caption
+
+    try:
+        res = requests.post(container_url, data=payload, timeout=20).json()
+        if "id" not in res:
+            print("Instagram container hatası:", res)
+            return False
+
+        creation_id = res["id"]
+        time.sleep(6)  # Meta'nın görseli işlemesi için bekleme
+
+        publish_url = f"https://graph.facebook.com/v27.0/{IG_USER_ID}/media_publish"
+        pub_res = requests.post(
+            publish_url,
+            data={"creation_id": creation_id, "access_token": IG_ACCESS_TOKEN},
+            timeout=20
+        ).json()
+
+        if "id" in pub_res:
+            tur = "Story" if is_story else "Post"
+            print(f"Instagram {tur} başarıyla paylaşıldı! ID: {pub_res['id']}")
+            return True
+        else:
+            print("Instagram yayın hatası:", pub_res)
+            return False
+    except Exception as e:
+        print("Instagram bağlantı hatası:", e)
+        return False
+
+
+def get_instagram_slot(now_tr, sent_ids):
+    """Mevcut Türkiye saatine göre Post veya Story zamanı gelip gelmediğini kontrol eder."""
+    today_str = now_tr.strftime("%Y-%m-%d")
+    current_minutes = now_tr.hour * 60 + now_tr.minute
+
+    for t in IG_POST_TIMES:
+        h, m = map(int, t.split(":"))
+        slot_minutes = h * 60 + m
+        slot_key = f"ig_post_{today_str}_{t}"
+        if abs(current_minutes - slot_minutes) <= 20 and slot_key not in sent_ids:
+            return "post", slot_key
+
+    for t in IG_STORY_TIMES:
+        h, m = map(int, t.split(":"))
+        slot_minutes = h * 60 + m
+        slot_key = f"ig_story_{today_str}_{t}"
+        if abs(current_minutes - slot_minutes) <= 20 and slot_key not in sent_ids:
+            return "story", slot_key
+
+    return None, None
 
 
 def extract_coupon_with_ai(text):
@@ -131,7 +217,7 @@ def extract_coupon_regex(text):
     return None
 
 
-def check_giveaways(sent_ids, web_games):
+def check_giveaways(sent_ids, web_games, ig_candidates):
     count = 0
     try:
         res = requests.get(GIVEAWAY_API, headers=HEADERS, timeout=15)
@@ -157,6 +243,7 @@ def check_giveaways(sent_ids, web_games):
             )
             if send_photo_caption(image, caption):
                 sent_ids.add(item_id)
+                ig_candidates.append((image, caption))
                 add_to_web(web_games, {
                     "id": item_id,
                     "title": title,
@@ -169,7 +256,7 @@ def check_giveaways(sent_ids, web_games):
                     "end_date": end_date,
                     "image": image,
                     "note": "Kupon gerekmez, mağazadan doğrudan kütüphanene ekleyebilirsin.",
-                    "added_at": datetime.now().strftime("%Y-%m-%d %H:%M")
+                    "added_at": get_tr_now().strftime("%Y-%m-%d %H:%M")
                 })
                 count += 1
     except Exception as e:
@@ -177,7 +264,7 @@ def check_giveaways(sent_ids, web_games):
     return count
 
 
-def check_big_discounts(sent_ids, web_games):
+def check_big_discounts(sent_ids, web_games, ig_candidates):
     count = 0
     store_names = {"1": "Steam", "25": "Epic Games Store"}
     try:
@@ -206,6 +293,7 @@ def check_big_discounts(sent_ids, web_games):
             )
             if send_photo_caption(image, caption):
                 sent_ids.add(deal_id)
+                ig_candidates.append((image, caption))
                 add_to_web(web_games, {
                     "id": deal_id,
                     "title": title,
@@ -218,7 +306,7 @@ def check_big_discounts(sent_ids, web_games):
                     "end_date": "Sınırlı Süre",
                     "image": image,
                     "note": "Kupon kodu gerekmeden doğrudan mağazada geçerlidir.",
-                    "added_at": datetime.now().strftime("%Y-%m-%d %H:%M")
+                    "added_at": get_tr_now().strftime("%Y-%m-%d %H:%M")
                 })
                 count += 1
                 if count >= 4:
@@ -228,7 +316,7 @@ def check_big_discounts(sent_ids, web_games):
     return count
 
 
-def check_rss_coupons(sent_ids, web_games):
+def check_rss_coupons(sent_ids, web_games, ig_candidates):
     count = 0
     ns = {"atom": "http://www.w3.org/2005/Atom"}
     for source_name, feed_url in RSS_FEEDS:
@@ -279,6 +367,7 @@ def check_rss_coupons(sent_ids, web_games):
 
                 if send_photo_caption(image, caption):
                     sent_ids.add(item_id)
+                    ig_candidates.append((image, caption))
                     add_to_web(web_games, {
                         "id": item_id,
                         "title": title[:120],
@@ -291,7 +380,7 @@ def check_rss_coupons(sent_ids, web_games):
                         "end_date": "Sınırlı Süre",
                         "image": image,
                         "note": "İlgili platformdan kodu veya kampanyayı kontrol edebilirsiniz.",
-                        "added_at": datetime.now().strftime("%Y-%m-%d %H:%M")
+                        "added_at": get_tr_now().strftime("%Y-%m-%d %H:%M")
                     })
                     count += 1
                     if count >= 4:
@@ -304,15 +393,49 @@ def check_rss_coupons(sent_ids, web_games):
 def main():
     sent_ids = load_sent()
     web_games = load_web_games()
+    ig_candidates = []
+
     total = (
-        check_giveaways(sent_ids, web_games)
-        + check_big_discounts(sent_ids, web_games)
-        + check_rss_coupons(sent_ids, web_games)
+        check_giveaways(sent_ids, web_games, ig_candidates)
+        + check_big_discounts(sent_ids, web_games, ig_candidates)
+        + check_rss_coupons(sent_ids, web_games, ig_candidates)
     )
-    if total > 0:
+
+    # Instagram paylaşım saati kontrolü (Türkiye saati)
+    now_tr = get_tr_now()
+    slot_type, slot_key = get_instagram_slot(now_tr, sent_ids)
+    ig_posted = False
+
+    if slot_type:
+        img_to_post, cap_to_post = None, None
+        if ig_candidates:
+            img_to_post, cap_to_post = ig_candidates[0]
+        elif web_games:
+            # Yeni fırsat yoksa oyunlar.json içindeki en güncel fırsatı kullan
+            latest = web_games[0]
+            img_to_post = latest.get("image", DEFAULT_IMAGE)
+            cap_to_post = (
+                f"🔥 {latest.get('title', 'Günün Fırsatı')}\n\n"
+                f"Platform: {latest.get('platform', '')}\n"
+                f"İndirim: {latest.get('discount', '')}\n"
+                f"{latest.get('note', '')}"
+            )
+
+        if img_to_post and cap_to_post:
+            is_story = (slot_type == "story")
+            if post_to_instagram(img_to_post, cap_to_post, is_story=is_story):
+                sent_ids.add(slot_key)
+                ig_posted = True
+
+    if total > 0 or ig_posted:
         save_sent(sent_ids)
+    if total > 0:
         save_web_games(web_games)
-    print(f"Tamamlandı! Toplam {total} yeni görselli fırsat paylaşıldı ve oyunlar.json güncellendi.")
+
+    print(
+        f"Tamamlandı! (TR Saati: {now_tr.strftime('%H:%M')}) | "
+        f"Telegram/Site: {total} yeni fırsat | Instagram: {'Paylaşıldı' if ig_posted else 'Zamanı değil/Atlandı'}"
+    )
 
 
 if __name__ == "__main__":
