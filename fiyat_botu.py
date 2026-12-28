@@ -55,7 +55,7 @@ def load_sent():
 
 def save_sent(sent_ids):
     with open(SENT_FILE, "w", encoding="utf-8") as f:
-        json.dump(list(sent_ids)[-500:], f)
+        json.dump(list(sent_ids)[-800:], f)
 
 
 def load_web_games():
@@ -70,7 +70,6 @@ def load_web_games():
 
 
 def save_web_games(games):
-    # En son eklenen 60 oyunu tutar (site hızlı açılsın diye)
     with open(WEB_DATA_FILE, "w", encoding="utf-8") as f:
         json.dump(games[:60], f, ensure_ascii=False, indent=2)
 
@@ -151,7 +150,6 @@ def post_to_instagram(image_url, caption_html, is_story=False):
         print("Instagram bilgileri (IG_USER_ID / IG_ACCESS_TOKEN) eksik, atlandı.")
         return False
 
-    # HTML etiketlerini ve olası tüm linkleri temizle
     clean_caption = linkleri_temizle(clean_html(caption_html))
 
     if not is_story:
@@ -179,7 +177,7 @@ def post_to_instagram(image_url, caption_html, is_story=False):
             return False
 
         creation_id = res["id"]
-        time.sleep(6)  # Meta'nın görseli işlemesi için bekleme
+        time.sleep(6)
 
         publish_url = f"https://graph.facebook.com/v27.0/{IG_USER_ID}/media_publish"
         pub_res = requests.post(
@@ -200,26 +198,69 @@ def post_to_instagram(image_url, caption_html, is_story=False):
         return False
 
 
-def get_instagram_slot(now_tr, sent_ids):
-    """Mevcut Türkiye saatine göre Post veya Story zamanı gelip gelmediğini kontrol eder."""
+def get_due_instagram_slots(now_tr, sent_ids):
+    """
+    Saati gelmiş veya geçmiş ama bugün HENÜZ PAYLAŞILMAMIŞ slotları yakalar.
+    Böylece GitHub Actions gecikse bile hiçbir paylaşım asla kaçmaz.
+    """
     today_str = now_tr.strftime("%Y-%m-%d")
     current_minutes = now_tr.hour * 60 + now_tr.minute
+    due_slots = []
 
+    # Bugün zamanı gelmiş/geçmiş en son paylaşılmamış Post slotunu bul (tek seferde spam yapmamak için en güncel 1 tane)
     for t in IG_POST_TIMES:
         h, m = map(int, t.split(":"))
         slot_minutes = h * 60 + m
         slot_key = f"ig_post_{today_str}_{t}"
-        if abs(current_minutes - slot_minutes) <= 20 and slot_key not in sent_ids:
-            return "post", slot_key
+        if current_minutes >= slot_minutes and slot_key not in sent_ids:
+            due_slots.append(("post", slot_key, t))
+            break
 
+    # Bugün zamanı gelmiş/geçmiş en son paylaşılmamış Story slotunu bul
     for t in IG_STORY_TIMES:
         h, m = map(int, t.split(":"))
         slot_minutes = h * 60 + m
         slot_key = f"ig_story_{today_str}_{t}"
-        if abs(current_minutes - slot_minutes) <= 20 and slot_key not in sent_ids:
-            return "story", slot_key
+        if current_minutes >= slot_minutes and slot_key not in sent_ids:
+            due_slots.append(("story", slot_key, t))
+            break
 
-    return None, None
+    return due_slots
+
+
+def pick_ig_content(ig_candidates, web_games, sent_ids, slot_type):
+    """Instagram için henüz o türde paylaşılmamış en iyi fırsatı seçer."""
+    for item_id, img, cap in ig_candidates:
+        ig_flag = f"ig_used_{slot_type}_{item_id}"
+        if ig_flag not in sent_ids:
+            return img, cap, ig_flag
+
+    for latest in web_games:
+        item_id = latest.get("id", latest.get("title", ""))
+        ig_flag = f"ig_used_{slot_type}_{item_id}"
+        if ig_flag not in sent_ids:
+            img = latest.get("image", DEFAULT_IMAGE)
+            cap = (
+                f"🔥 {latest.get('title', 'Günün Fırsatı')}\n\n"
+                f"Platform: {latest.get('platform', '')}\n"
+                f"İndirim: {latest.get('discount', '')}\n"
+                f"{latest.get('note', '')}"
+            )
+            return img, cap, ig_flag
+
+    # Hepsi kullanılmışsa en güncel fırsatı yedek olarak döndür
+    if web_games:
+        latest = web_games[0]
+        img = latest.get("image", DEFAULT_IMAGE)
+        cap = (
+            f"🔥 {latest.get('title', 'Günün Fırsatı')}\n\n"
+            f"Platform: {latest.get('platform', '')}\n"
+            f"İndirim: {latest.get('discount', '')}\n"
+            f"{latest.get('note', '')}"
+        )
+        return img, cap, None
+
+    return None, None, None
 
 
 def extract_coupon_with_ai(text):
@@ -294,7 +335,7 @@ def check_giveaways(sent_ids, web_games, ig_candidates, api_url=GIVEAWAY_API, la
             )
             if send_photo_caption(image, caption):
                 sent_ids.add(item_id)
-                ig_candidates.append((image, caption))
+                ig_candidates.append((item_id, image, caption))
                 add_to_web(web_games, {
                     "id": item_id,
                     "title": title,
@@ -344,7 +385,7 @@ def check_big_discounts(sent_ids, web_games, ig_candidates):
             )
             if send_photo_caption(image, caption):
                 sent_ids.add(deal_id)
-                ig_candidates.append((image, caption))
+                ig_candidates.append((deal_id, image, caption))
                 add_to_web(web_games, {
                     "id": deal_id,
                     "title": title,
@@ -418,7 +459,7 @@ def check_rss_coupons(sent_ids, web_games, ig_candidates):
 
                 if send_photo_caption(image, caption):
                     sent_ids.add(item_id)
-                    ig_candidates.append((image, caption))
+                    ig_candidates.append((item_id, image, caption))
                     add_to_web(web_games, {
                         "id": item_id,
                         "title": title[:120],
@@ -453,40 +494,36 @@ def main():
         + check_rss_coupons(sent_ids, web_games, ig_candidates)
     )
 
-    # Instagram paylaşım saati kontrolü (Türkiye saati)
+    # Instagram paylaşım kontrolü (Türkiye saati - Asla kaçırmaz)
     now_tr = get_tr_now()
-    slot_type, slot_key = get_instagram_slot(now_tr, sent_ids)
-    ig_posted = False
+    due_slots = get_due_instagram_slots(now_tr, sent_ids)
+    ig_posted_count = 0
 
-    if slot_type:
-        img_to_post, cap_to_post = None, None
-        if ig_candidates:
-            img_to_post, cap_to_post = ig_candidates[0]
-        elif web_games:
-            # Yeni fırsat yoksa oyunlar.json içindeki en güncel fırsatı kullan
-            latest = web_games[0]
-            img_to_post = latest.get("image", DEFAULT_IMAGE)
-            cap_to_post = (
-                f"🔥 {latest.get('title', 'Günün Fırsatı')}\n\n"
-                f"Platform: {latest.get('platform', '')}\n"
-                f"İndirim: {latest.get('discount', '')}\n"
-                f"{latest.get('note', '')}"
-            )
+    if not due_slots:
+        print(f"Instagram: Şu an (TR {now_tr.strftime('%H:%M')}) bekleyen veya kaçırılmış paylaşım yok.")
+    else:
+        for slot_type, slot_key, slot_time in due_slots:
+            print(f"Instagram: {slot_time} ({slot_type}) slotu yakalandı, paylaşılıyor...")
+            img_to_post, cap_to_post, ig_flag = pick_ig_content(ig_candidates, web_games, sent_ids, slot_type)
 
-        if img_to_post and cap_to_post:
-            is_story = (slot_type == "story")
-            if post_to_instagram(img_to_post, cap_to_post, is_story=is_story):
-                sent_ids.add(slot_key)
-                ig_posted = True
+            if img_to_post and cap_to_post:
+                is_story = (slot_type == "story")
+                if post_to_instagram(img_to_post, cap_to_post, is_story=is_story):
+                    sent_ids.add(slot_key)
+                    if ig_flag:
+                        sent_ids.add(ig_flag)
+                    ig_posted_count += 1
+            else:
+                print(f"Instagram: {slot_time} ({slot_type}) için paylaşılacak oyun bulunamadı.")
 
-    if total > 0 or ig_posted:
+    if total > 0 or ig_posted_count > 0:
         save_sent(sent_ids)
     if total > 0:
         save_web_games(web_games)
 
     print(
         f"Tamamlandı! (TR Saati: {now_tr.strftime('%H:%M')}) | "
-        f"Telegram/Site: {total} yeni fırsat | Instagram: {'Paylaşıldı' if ig_posted else 'Zamanı değil/Atlandı'}"
+        f"Telegram/Site: {total} yeni fırsat | Instagram: {ig_posted_count} paylaşım yapıldı"
     )
 
 
