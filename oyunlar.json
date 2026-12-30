@@ -1,5 +1,33 @@
 [
   {
+    "id": "gp_3921",
+    "title": "Anna's Quest (GOG) Giveaway",
+    "type": "free",
+    "platform": "PC, GOG",
+    "normal_price": "$19.99",
+    "sale_price": "ÜCRETSİZ",
+    "discount": "%100",
+    "coupon": "",
+    "end_date": "2027-01-02 23:59:00",
+    "image": "https://www.gamerpower.com/offers/1b/6b3510a9390fa.jpg",
+    "note": "Kupon gerekmez, mağazadan doğrudan kütüphanene ekleyebilirsin.",
+    "added_at": "2026-12-30 20:14"
+  },
+  {
+    "id": "gp_3922",
+    "title": "Another Crab's Treasure (Epic Games) Giveaway",
+    "type": "free",
+    "platform": "PC, Epic Games Store",
+    "normal_price": "$29.99",
+    "sale_price": "ÜCRETSİZ",
+    "discount": "%100",
+    "coupon": "",
+    "end_date": "2026-12-31 23:59:00",
+    "image": "https://www.gamerpower.com/offers/1b/6b352b122c532.jpg",
+    "note": "Kupon gerekmez, mağazadan doğrudan kütüphanene ekleyebilirsin.",
+    "added_at": "2026-12-30 20:14"
+  },
+  {
     "id": "gp_3920",
     "title": "The Survivalists (Epic Games) Giveaway",
     "type": "free",
