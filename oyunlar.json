@@ -1,5 +1,33 @@
 [
   {
+    "id": "gp_3923",
+    "title": "PAYDAY 3 (Epic Games) Giveaway",
+    "type": "free",
+    "platform": "PC, Epic Games Store",
+    "normal_price": "$29.99",
+    "sale_price": "ÜCRETSİZ",
+    "discount": "%100",
+    "coupon": "",
+    "end_date": "2027-01-07 23:59:00",
+    "image": "https://www.gamerpower.com/offers/1b/6b367c9252a53.jpg",
+    "note": "Kupon gerekmez, mağazadan doğrudan kütüphanene ekleyebilirsin.",
+    "added_at": "2026-12-31 23:08"
+  },
+  {
+    "id": "gp_3924",
+    "title": "Mark of the Deep (Mobile) Giveaway",
+    "type": "free",
+    "platform": "Epic Games Store, iOS, Android",
+    "normal_price": "$19.99",
+    "sale_price": "ÜCRETSİZ",
+    "discount": "%100",
+    "coupon": "",
+    "end_date": "2027-01-07 23:59:00",
+    "image": "https://www.gamerpower.com/offers/1b/6b3683c6f3c55.jpg",
+    "note": "Kupon gerekmez, mağazadan doğrudan kütüphanene ekleyebilirsin.",
+    "added_at": "2026-12-31 23:08"
+  },
+  {
     "id": "gp_3921",
     "title": "Anna's Quest (GOG) Giveaway",
     "type": "free",
