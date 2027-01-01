@@ -3,6 +3,7 @@ from io import BytesIO
 import json
 import os
 import re
+import subprocess
 import time
 import xml.etree.ElementTree as ET
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
@@ -13,6 +14,10 @@ CHAT_ID = os.environ.get("CHAT_ID")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
 IG_USER_ID = os.environ.get("IG_USER_ID", "")
 IG_ACCESS_TOKEN = os.environ.get("IG_ACCESS_TOKEN", "")
+
+# GitHub Repository Bilgilerin (raw görsel linki için)
+GITHUB_REPO = os.environ.get("GITHUB_REPOSITORY", "moloforce/firsat-botu")
+GITHUB_BRANCH = "main"
 
 SENT_FILE = "sent_games.json"
 WEB_DATA_FILE = "oyunlar.json"
@@ -132,58 +137,40 @@ def wrap_text(text, font, max_width, draw):
   return lines
 
 
-def upload_temp_image(image_bytes):
-  """Hazırlanan afiş görselini Meta API'nin okuyabileceği geçici bir URL'ye yükler."""
-  # 1. Seçenek: Litterbox (Catbox geçici - 24 saat, GitHub Actions'ta çok daha stabil)
+def upload_to_github(image_bytes, filename):
+  """Afişi doğrudan kendi GitHub depona kaydedip pushlar ve raw URL döner."""
   try:
-    res = requests.post(
-        "https://litterbox.catbox.moe/resources/internals/api.php",
-        data={"reqtype": "fileupload", "time": "24h"},
-        files={"fileToUpload": ("afis.jpg", image_bytes, "image/jpeg")},
-        timeout=25,
-    )
-    if res.status_code == 200 and res.text.strip().startswith("https://"):
-      url = res.text.strip()
-      print(f"Afiş yüklendi (litterbox): {url}")
-      return url
-    print(f"litterbox başarısız: {res.status_code} | {res.text[:100]}")
-  except Exception as e:
-    print("litterbox yükleme hatası:", e)
+    with open(filename, "wb") as f:
+      f.write(image_bytes)
 
-  # 2. Seçenek: Catbox
-  try:
-    res = requests.post(
-        "https://catbox.moe/user/api.php",
-        data={"reqtype": "fileupload"},
-        files={"fileToUpload": ("afis.jpg", image_bytes, "image/jpeg")},
-        timeout=25,
+    subprocess.run(
+        ["git", "config", "--local", "user.email", "action@github.com"],
+        check=False,
     )
-    if res.status_code == 200 and res.text.strip().startswith("https://"):
-      url = res.text.strip()
-      print(f"Afiş yüklendi (catbox): {url}")
-      return url
-    print(f"catbox başarısız: {res.status_code} | {res.text[:100]}")
-  except Exception as e:
-    print("catbox yükleme hatası:", e)
-
-  # 3. Seçenek: tmpfiles.org
-  try:
-    res = requests.post(
-        "https://tmpfiles.org/api/v1/upload",
-        files={"file": ("afis.jpg", image_bytes, "image/jpeg")},
-        timeout=25,
+    subprocess.run(
+        ["git", "config", "--local", "user.name", "GitHub Action"],
+        check=False,
     )
-    if res.status_code == 200:
-      raw_url = res.json().get("data", {}).get("url", "")
-      if raw_url:
-        direct_url = raw_url.replace("tmpfiles.org/", "tmpfiles.org/dl/")
-        print(f"Afiş yüklendi (tmpfiles): {direct_url}")
-        return direct_url
-    print(f"tmpfiles başarısız: {res.status_code} | {res.text[:100]}")
-  except Exception as e:
-    print("tmpfiles yükleme hatası:", e)
+    subprocess.run(["git", "add", filename], check=True)
+    diff = subprocess.run(["git", "diff", "--cached", "--quiet"], check=False)
+    if diff.returncode != 0:
+      subprocess.run(
+          ["git", "commit", "-m", f"Update {filename}"], check=True
+      )
+      subprocess.run(["git", "push"], check=True)
 
-  return None
+    # GitHub raw CDN'in yeni dosyayı yayması için kısa bekleme
+    time.sleep(5)
+    ts = int(time.time())
+    url = (
+        f"https://raw.githubusercontent.com/{GITHUB_REPO}/"
+        f"{GITHUB_BRANCH}/{filename}?t={ts}"
+    )
+    print(f"Afiş GitHub'a yüklendi: {url}")
+    return url
+  except Exception as e:
+    print("GitHub görsel yükleme hatası:", e)
+    return None
 
 
 def create_ig_banner(image_url, title, platform, badge_text, is_story=False):
@@ -303,12 +290,13 @@ def create_ig_banner(image_url, title, platform, badge_text, is_story=False):
       fill=(255, 255, 255, 255),
   )
 
-  # JPEG olarak kaydet ve yükle
+  # JPEG olarak kaydet ve kendi GitHub depona pushla
   final_rgb = canvas.convert("RGB")
   buf = BytesIO()
   final_rgb.save(buf, format="JPEG", quality=92)
   buf.seek(0)
-  return upload_temp_image(buf.getvalue())
+  filename = "afis_story.jpg" if is_story else "afis_post.jpg"
+  return upload_to_github(buf.getvalue(), filename)
 
 
 def get_5_hashtags(caption_text):
@@ -373,7 +361,7 @@ def post_to_instagram(
     print("Instagram bilgileri (IG_USER_ID / IG_ACCESS_TOKEN) eksik, atlandı.")
     return False
 
-  # Görseli şık afişe dönüştür (1080x1920 Story veya 1080x1080 Post)
+  # Görseli şık afişe dönüştür ve GitHub'a yükle (1080x1920 Story veya 1080x1080 Post)
   banner_url = create_ig_banner(
       image_url=image_url,
       title=title or "Günün Oyun Fırsatı",
@@ -382,11 +370,10 @@ def post_to_instagram(
       is_story=is_story,
   )
 
-  # ÖNEMLİ: Afiş yüklenemediyse ham/kırpılmış yatay görseli paylaşma!
   if not banner_url:
     print(
-        "UYARI: Afiş oluşturulamadı veya yüklenemedi! Kırpılmış/yazısız görsel"
-        " paylaşılmaması için bu gönderim iptal edildi."
+        "UYARI: Afiş oluşturulamadı veya GitHub'a yüklenemedi! Kırpılmış"
+        " görsel paylaşılmaması için bu gönderim iptal edildi."
     )
     return False
 
