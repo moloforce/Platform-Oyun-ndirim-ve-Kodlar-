@@ -36,7 +36,7 @@ RSS_FEEDS = [
     ("GooglePlayDeals", "https://www.reddit.com/r/googleplaydeals/new/.rss"),
 ]
 
-# Varsayılan görsel (RSS gönderisinde resim yoksa veya yükleme başarısız olursa kullanılır)
+# Varsayılan görsel
 DEFAULT_IMAGE = (
     "https://images.unsplash.com/photo-1542751371-adc38448a05e?w=800&q=80"
 )
@@ -134,6 +134,23 @@ def wrap_text(text, font, max_width, draw):
 
 def upload_temp_image(image_bytes):
   """Hazırlanan afiş görselini Meta API'nin okuyabileceği geçici bir URL'ye yükler."""
+  # 1. Seçenek: Litterbox (Catbox geçici - 24 saat, GitHub Actions'ta çok daha stabil)
+  try:
+    res = requests.post(
+        "https://litterbox.catbox.moe/resources/internals/api.php",
+        data={"reqtype": "fileupload", "time": "24h"},
+        files={"fileToUpload": ("afis.jpg", image_bytes, "image/jpeg")},
+        timeout=25,
+    )
+    if res.status_code == 200 and res.text.strip().startswith("https://"):
+      url = res.text.strip()
+      print(f"Afiş yüklendi (litterbox): {url}")
+      return url
+    print(f"litterbox başarısız: {res.status_code} | {res.text[:100]}")
+  except Exception as e:
+    print("litterbox yükleme hatası:", e)
+
+  # 2. Seçenek: Catbox
   try:
     res = requests.post(
         "https://catbox.moe/user/api.php",
@@ -141,10 +158,31 @@ def upload_temp_image(image_bytes):
         files={"fileToUpload": ("afis.jpg", image_bytes, "image/jpeg")},
         timeout=25,
     )
-    if res.status_code == 200 and res.text.startswith("https://"):
-      return res.text.strip()
+    if res.status_code == 200 and res.text.strip().startswith("https://"):
+      url = res.text.strip()
+      print(f"Afiş yüklendi (catbox): {url}")
+      return url
+    print(f"catbox başarısız: {res.status_code} | {res.text[:100]}")
   except Exception as e:
-    print("Geçici görsel yükleme hatası:", e)
+    print("catbox yükleme hatası:", e)
+
+  # 3. Seçenek: tmpfiles.org
+  try:
+    res = requests.post(
+        "https://tmpfiles.org/api/v1/upload",
+        files={"file": ("afis.jpg", image_bytes, "image/jpeg")},
+        timeout=25,
+    )
+    if res.status_code == 200:
+      raw_url = res.json().get("data", {}).get("url", "")
+      if raw_url:
+        direct_url = raw_url.replace("tmpfiles.org/", "tmpfiles.org/dl/")
+        print(f"Afiş yüklendi (tmpfiles): {direct_url}")
+        return direct_url
+    print(f"tmpfiles başarısız: {res.status_code} | {res.text[:100]}")
+  except Exception as e:
+    print("tmpfiles yükleme hatası:", e)
+
   return None
 
 
@@ -155,15 +193,21 @@ def create_ig_banner(image_url, title, platform, badge_text, is_story=False):
     """
   W, H = (1080, 1920) if is_story else (1080, 1080)
 
-  try:
-    resp = requests.get(image_url or DEFAULT_IMAGE, headers=HEADERS, timeout=15)
-    game_img = Image.open(BytesIO(resp.content)).convert("RGB")
-  except Exception:
+  game_img = None
+  for target_url in [image_url, DEFAULT_IMAGE]:
+    if not target_url:
+      continue
     try:
-      resp = requests.get(DEFAULT_IMAGE, headers=HEADERS, timeout=15)
-      game_img = Image.open(BytesIO(resp.content)).convert("RGB")
-    except Exception:
-      return None
+      resp = requests.get(target_url, headers=HEADERS, timeout=15)
+      if resp.status_code == 200:
+        game_img = Image.open(BytesIO(resp.content)).convert("RGB")
+        break
+    except Exception as e:
+      print(f"Görsel indirme hatası ({target_url}):", e)
+
+  if game_img is None:
+    print("Hiçbir görsel indirilemedi, afiş oluşturulamadı.")
+    return None
 
   # Arka plan: oyun görselinin bulanık ve koyu hali
   bg = game_img.resize((W, H), Image.Resampling.LANCZOS)
@@ -337,7 +381,14 @@ def post_to_instagram(
       badge_text=badge or "FIRSAT",
       is_story=is_story,
   )
-  final_image_url = banner_url or image_url or DEFAULT_IMAGE
+
+  # ÖNEMLİ: Afiş yüklenemediyse ham/kırpılmış yatay görseli paylaşma!
+  if not banner_url:
+    print(
+        "UYARI: Afiş oluşturulamadı veya yüklenemedi! Kırpılmış/yazısız görsel"
+        " paylaşılmaması için bu gönderim iptal edildi."
+    )
+    return False
 
   clean_caption = linkleri_temizle(clean_html(caption_html))
 
@@ -350,7 +401,7 @@ def post_to_instagram(
     )
 
   container_url = f"https://graph.facebook.com/v27.0/{IG_USER_ID}/media"
-  payload = {"image_url": final_image_url, "access_token": IG_ACCESS_TOKEN}
+  payload = {"image_url": banner_url, "access_token": IG_ACCESS_TOKEN}
   if is_story:
     payload["media_type"] = "STORIES"
   else:
@@ -359,14 +410,8 @@ def post_to_instagram(
   try:
     res = requests.post(container_url, data=payload, timeout=20).json()
     if "id" not in res:
-      err_code = res.get("error", {}).get("error_subcode")
-      if err_code == 2207009 and payload["image_url"] != DEFAULT_IMAGE:
-        print("Görsel oranı uygun değil, varsayılan görsel ile deneniyor...")
-        payload["image_url"] = DEFAULT_IMAGE
-        res = requests.post(container_url, data=payload, timeout=20).json()
-      if "id" not in res:
-        print("Instagram container hatası:", res)
-        return False
+      print("Instagram container hatası:", res)
+      return False
 
     creation_id = res["id"]
     time.sleep(6)
